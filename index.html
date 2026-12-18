@@ -119,6 +119,7 @@
   }
   button.clearsel:hover { background: #fee2e2; }
   td.chk, th.chk { width: 34px; text-align: center; }
+  .selbar .savestatus { font-size: 12px; color: #16a34a; margin-left: auto; }
   .selbar {
     display: flex;
     align-items: center;
@@ -175,7 +176,7 @@
 <body>
 
 <h1>ราคาวัสดุก่อสร้าง (สนค. กระทรวงพาณิชย์)</h1>
-<div id="verBadge" style="position:fixed;top:10px;right:14px;background:#eef2ff;color:#3949ab;border:1px solid #c5cae9;border-radius:12px;padding:2px 10px;font-size:12px;font-weight:bold;z-index:50;">v1.0</div>
+<div id="verBadge" style="position:fixed;top:10px;right:14px;background:#eef2ff;color:#3949ab;border:1px solid #c5cae9;border-radius:12px;padding:2px 10px;font-size:12px;font-weight:bold;z-index:50;">v1.1</div>
 <p style="margin:-8px 0 14px 0;font-size:13px;color:#666;">ข้อมูลอ้างอิงจาก <a href="https://index.tpso.go.th/construction-material-prices/prices-building-materials" target="_blank" rel="noopener">สำนักงานนโยบายและยุทธศาสตร์การค้า กระทรวงพาณิชย์ (tpso.go.th)</a></p>
 
 <div class="toolbar">
@@ -207,6 +208,10 @@
   <button class="reset" id="toggleSelectedBtn" onclick="toggleShowSelected()">แสดงเฉพาะที่เลือก</button>
   <button class="export" id="exportBtn" onclick="exportPdf()" disabled>ส่งออก PDF</button>
   <button class="clearsel" onclick="clearSelection()">ล้างรายการที่เลือก</button>
+  <button class="reset" id="saveFileBtn" onclick="saveSelectionFile()" title="ดาวน์โหลดรายการที่เลือกเป็นไฟล์ .json">💾 บันทึกไฟล์</button>
+  <button class="reset" onclick="document.getElementById('openFileInput').click()" title="เปิดไฟล์ .json ที่เคยบันทึกไว้">📂 เปิดไฟล์</button>
+  <input type="file" id="openFileInput" accept=".json,application/json" style="display:none">
+  <span class="savestatus" id="saveStatus"></span>
 </div>
 
 <div id="hintBox" class="hint">กรุณาเลือกเดือนและจังหวัดก่อน เพื่อโหลดข้อมูลราคา</div>
@@ -307,6 +312,12 @@ let sortKey = null;
 let sortDir = 1;
 let currentVisibleIds = [];
 
+function esc(v) {
+  return String(v === null || v === undefined ? '' : v)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 function fmtPrice(row) {
   if (row.price_num === null || row.price_num === undefined) return row.price_disp || '';
   return row.price_num.toLocaleString('th-TH', {minimumFractionDigits: 2, maximumFractionDigits: 2});
@@ -341,6 +352,7 @@ function getFilteredRows() {
 }
 
 function updateSelUI() {
+  persistSelection();
   selCountEl.textContent = selected.size.toLocaleString('th-TH');
   exportBtn.disabled = selected.size === 0;
   if (currentVisibleIds.length === 0) {
@@ -355,7 +367,8 @@ function updateSelUI() {
 
 function toggleRow(id, checked) {
   if (checked) {
-    selected.set(id, DATA_BY_ID.get(id));
+    const row = DATA_BY_ID.get(id) || selected.get(id);
+    if (row) selected.set(id, row);
   } else {
     selected.delete(id);
   }
@@ -379,13 +392,13 @@ function render() {
       const tr = document.createElement('tr');
       const checked = selected.has(r.id) ? 'checked' : '';
       tr.innerHTML =
-        '<td class="chk"><input type="checkbox" data-id="' + r.id + '" ' + checked + '></td>' +
-        '<td>' + r.month + '</td>' +
-        '<td>' + r.province + '</td>' +
-        '<td><span class="badge">' + r.catcode + '</span>' + r.catname + '</td>' +
-        '<td>' + r.item + '</td>' +
-        '<td>' + r.unit + '</td>' +
-        '<td class="num">' + fmtPrice(r) + '</td>';
+        '<td class="chk"><input type="checkbox" data-id="' + esc(r.id) + '" ' + checked + '></td>' +
+        '<td>' + esc(r.month) + '</td>' +
+        '<td>' + esc(r.province) + '</td>' +
+        '<td><span class="badge">' + esc(r.catcode) + '</span>' + esc(r.catname) + '</td>' +
+        '<td>' + esc(r.item) + '</td>' +
+        '<td>' + esc(r.unit) + '</td>' +
+        '<td class="num">' + esc(fmtPrice(r)) + '</td>';
       frag.appendChild(tr);
     });
     tbody.appendChild(frag);
@@ -403,7 +416,10 @@ function render() {
 
 selectAllVisible.addEventListener('change', () => {
   if (selectAllVisible.checked) {
-    currentVisibleIds.forEach(id => selected.set(id, DATA_BY_ID.get(id)));
+    currentVisibleIds.forEach(id => {
+      const row = DATA_BY_ID.get(id) || selected.get(id);
+      if (row) selected.set(id, row);
+    });
   } else {
     currentVisibleIds.forEach(id => selected.delete(id));
   }
@@ -411,6 +427,7 @@ selectAllVisible.addEventListener('change', () => {
 });
 
 function clearSelection() {
+  if (selected.size > 0 && !confirm('ล้างรายการที่เลือกทั้งหมด ' + selected.size.toLocaleString('th-TH') + ' รายการ?')) return;
   selected.clear();
   render();
 }
@@ -457,12 +474,12 @@ function exportPdf() {
   rows.forEach(r => {
     const tr = document.createElement('tr');
     tr.innerHTML =
-      '<td>' + r.month + '</td>' +
-      '<td>' + r.province + '</td>' +
-      '<td>' + r.catname + '</td>' +
-      '<td>' + r.item + '</td>' +
-      '<td>' + r.unit + '</td>' +
-      '<td class="num">' + fmtPrice(r) + '</td>';
+      '<td>' + esc(r.month) + '</td>' +
+      '<td>' + esc(r.province) + '</td>' +
+      '<td>' + esc(r.catname) + '</td>' +
+      '<td>' + esc(r.item) + '</td>' +
+      '<td>' + esc(r.unit) + '</td>' +
+      '<td class="num">' + esc(fmtPrice(r)) + '</td>';
     printTbody.appendChild(tr);
   });
 
@@ -587,9 +604,151 @@ async function loadCurrentSelection() {
   }
 }
 
+// ---------- บันทึก / เปิด รายการที่เลือก ----------
+const STORAGE_KEY = 'materialPriceSelection.v1';
+const FILE_APP_ID = 'material-price-data';
+const saveStatus = document.getElementById('saveStatus');
+let restoring = true; // ไม่บันทึกทับระหว่างกำลังกู้คืนตอนเปิดหน้า
+
+function selectionPayload() {
+  return {
+    app: FILE_APP_ID,
+    version: 1,
+    savedAt: new Date().toISOString(),
+    filters: {
+      month: monthSel.value,
+      province: provSel.value,
+      cat: catSel.value,
+      search: searchBox.value
+    },
+    items: Array.from(selected.values())
+  };
+}
+
+function persistSelection() {
+  if (restoring) return;
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(selectionPayload()));
+    const t = new Date().toLocaleTimeString('th-TH', {hour: '2-digit', minute: '2-digit', second: '2-digit'});
+    saveStatus.style.color = '#16a34a';
+    saveStatus.textContent = 'บันทึกอัตโนมัติแล้ว ' + t;
+  } catch (e) {
+    console.error(e);
+    saveStatus.style.color = '#b91c1c';
+    saveStatus.textContent = 'บันทึกอัตโนมัติไม่สำเร็จ — โปรดกด "บันทึกไฟล์"';
+  }
+}
+
+function isValidRow(r) {
+  return r && typeof r === 'object' && typeof r.id === 'string' && r.id &&
+    typeof r.item === 'string' && typeof r.monthcode === 'string' && typeof r.province === 'string';
+}
+
+function cleanRow(r) {
+  const price_num = typeof r.price_num === 'number' && isFinite(r.price_num) ? r.price_num : null;
+  return {
+    id: r.id,
+    month: MONTH_LABEL.get(r.monthcode) || String(r.month || r.monthcode),
+    monthcode: r.monthcode,
+    province: r.province,
+    catcode: String(r.catcode || ''),
+    catname: CAT_NAME.get(r.catcode) || String(r.catname || r.catcode || ''),
+    itemcode: String(r.itemcode || ''),
+    item: r.item,
+    unit: String(r.unit || ''),
+    price_num,
+    price_disp: String(r.price_disp || '')
+  };
+}
+
+function parsePayload(obj) {
+  const items = Array.isArray(obj) ? obj : (obj && Array.isArray(obj.items) ? obj.items : null);
+  if (!items) throw new Error('รูปแบบไฟล์ไม่ถูกต้อง');
+  return {
+    filters: (obj && obj.filters) || {},
+    rows: items.filter(isValidRow).map(cleanRow)
+  };
+}
+
+function setSelectValue(sel, v) {
+  if (v && Array.from(sel.options).some(o => o.value === v)) sel.value = v;
+}
+
+async function applyPayload(payload) {
+  selected.clear();
+  payload.rows.forEach(r => selected.set(r.id, r));
+  const f = payload.filters;
+  setSelectValue(monthSel, f.month);
+  setSelectValue(provSel, f.province);
+  setSelectValue(catSel, f.cat);
+  if (typeof f.search === 'string') searchBox.value = f.search;
+  exitShowSelected();
+  await loadCurrentSelection();
+  if (!monthSel.value || !provSel.value) {
+    // ไม่มีเดือน/จังหวัด — แสดงเฉพาะรายการที่เลือกแทน
+    if (selected.size > 0) toggleShowSelected(); else updateSelUI();
+  }
+}
+
+function saveSelectionFile() {
+  if (selected.size === 0) {
+    alert('ยังไม่ได้เลือกรายการใด');
+    return;
+  }
+  const blob = new Blob([JSON.stringify(selectionPayload(), null, 2)], {type: 'application/json'});
+  const d = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  const name = 'material-selection_' + d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
+    '_' + pad(d.getHours()) + pad(d.getMinutes()) + '.json';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+document.getElementById('openFileInput').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const payload = parsePayload(JSON.parse(await file.text()));
+    if (payload.rows.length === 0) {
+      alert('ไม่พบรายการวัสดุในไฟล์นี้');
+      return;
+    }
+    if (selected.size > 0 && !confirm('ตอนนี้เลือกไว้ ' + selected.size.toLocaleString('th-TH') +
+        ' รายการ\nต้องการแทนที่ด้วยรายการจากไฟล์ (' + payload.rows.length.toLocaleString('th-TH') + ' รายการ) หรือไม่?')) return;
+    await applyPayload(payload);
+    saveStatus.style.color = '#16a34a';
+    saveStatus.textContent = 'เปิดไฟล์ ' + file.name + ' แล้ว (' + payload.rows.length.toLocaleString('th-TH') + ' รายการ)';
+  } catch (err) {
+    console.error(err);
+    alert('เปิดไฟล์ไม่สำเร็จ: ' + err.message);
+  }
+});
+
+(async function restoreOnLoad() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) await applyPayload(parsePayload(JSON.parse(raw)));
+  } catch (e) {
+    console.error('กู้คืนรายการที่เลือกไม่สำเร็จ', e);
+  } finally {
+    restoring = false;
+    if (selected.size > 0) {
+      saveStatus.style.color = '#16a34a';
+      saveStatus.textContent = 'กู้คืนรายการที่เลือกไว้ ' + selected.size.toLocaleString('th-TH') + ' รายการ';
+    }
+  }
+})();
+
 monthSel.addEventListener('change', () => { exitShowSelected(); loadCurrentSelection(); });
 provSel.addEventListener('change', () => { exitShowSelected(); loadCurrentSelection(); });
 catSel.addEventListener('change', render);
+searchBox.addEventListener('change', persistSelection);
 
 searchBox.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
